@@ -27,6 +27,7 @@ module.exports = function pricingRoutes(app, ctx) {
 
     // Prices, weight and shipping for a cart / checkout. Nothing is stored.
     app.post('/pricing/quote', quoteLimiter, async (req, res) => {
+        console.log('hit');
         if (!requireBody(req, res)) return;
         try {
             const priced = await pricing.priceOrder(req.body.products, req.body.couponCode);
