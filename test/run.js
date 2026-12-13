@@ -467,6 +467,25 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     r = await call('GET', `/admin/customers/${code}`, null, tAdmin);
     check('history kept', r.j.premiumHistory.map((h) => h.action).join() === 'removed,granted,granted,rejected');
 
+    // ---- account
+    r = await call('PATCH', '/account/profile', { name: 'New Name', gender: 'Male', email: 'hack@x.com', userCode: '1', joined: 'x', role: 'admin' }, tP);
+    check('profile saved', r.s === 200 && r.j.name === 'New Name' && r.j.gender === 'Male');
+    check('email, id, joined, role locked', r.j.email === 'p@x.com' && r.j.userCode === code && r.j.joined !== 'x' && r.j.role === 'user');
+    r = await call('PATCH', '/account/profile', { photoURL: 'javascript:alert(1)' }, tP);
+    check('bad photo url', r.s === 400);
+    const home = { fullName: 'P', mobile: '01712345678', district: 'Jashore', area: 'Sadar', address: 'Road 1' };
+    r = await call('POST', '/account/address', home, tP);
+    check('first address is default', r.s === 201 && r.j[0].isDefault);
+    r = await call('POST', '/account/address', { ...home, address: 'Road 2', isDefault: true }, tP);
+    check('one default only', r.j.filter((a) => a.isDefault).length === 1 && r.j[1].isDefault);
+    const [first] = r.j;
+    r = await call('DELETE', `/account/address/${first._id}`, null, tAdmin);
+    check('cannot delete another user address', r.s === 404);
+    r = await call('PUT', `/account/address/${first._id}`, { ...home, area: 'New' }, tP);
+    check('edit address', r.s === 200 && r.j[0].area === 'New');
+    r = await call('DELETE', `/account/address/${first._id}`, null, tP);
+    check('delete address', r.j.length === 1);
+
     // ---- misc
     r = await call('GET', '/products', null, null, { Origin: 'https://evil.com' });
     check('evil origin not allowed', !r.h.get('access-control-allow-origin'));

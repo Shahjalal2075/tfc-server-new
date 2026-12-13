@@ -414,7 +414,7 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     const routeContext = {
         config,
         auth,
-        collections: { users, orders, payments, reviews, walletTx, errorLogs, premiumHistory },
+        collections: { users, orders, payments, reviews, walletTx, errorLogs, premiumHistory, address },
         pricing,
         settings,
         helpers: { requireBody, requireObjectId, limiter, verifyPassword, pickOrderId },
@@ -426,6 +426,7 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     require('./routes/adminSettings')(app, routeContext);
     require('./routes/direct')(app, routeContext);
     require('./routes/premium')(app, routeContext);
+    require('./routes/account')(app, routeContext);
     require('./routes/admin')(app, routeContext);
 
     // ------------------------------------------------------------ misc / errors
