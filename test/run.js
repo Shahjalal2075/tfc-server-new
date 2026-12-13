@@ -424,6 +424,49 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     r = await call('PUT', '/admin/settings/home', { sections: [] }, tNew);
     check('customers cannot edit home sections', r.s === 403);
 
+    // ---- premium
+    await call('POST', '/user-list', { name: 'Pre Mium', phone: '01712345679', email: 'p@x.com', password: 'abcdef' });
+    const tP = (await call('POST', '/auth/login', { email: 'p@x.com', password: 'abcdef' })).j.token;
+    const code = (await users.findOne({ email: 'p@x.com' })).userCode;
+    const path = `/admin/customers/${code}/premium`;
+    r = await call('POST', '/premium/apply');
+    check('apply needs login', r.s === 401);
+    r = await call('POST', '/premium/apply', {}, tP);
+    check('apply', r.s === 201 && r.j.premiumRequest.status === 'pending' && r.j.isPremium === false);
+    r = await call('POST', '/premium/apply', {}, tP);
+    check('second apply does nothing', r.s === 200);
+    r = await call('GET', '/admin/customers?premium=applications', null, tAdmin);
+    check('admin sees applications', r.j.total === 1 && r.j.items[0].userCode === code && r.j.premiumCounts.applications === 1);
+    r = await call('GET', '/admin/stats', null, tAdmin);
+    check('application counted', r.j.totals.premiumRequests === 1);
+    r = await call('POST', path, { months: 3 }, tP);
+    check('customer cannot grant premium', r.s === 403);
+    r = await call('POST', `${path}/reject`, {}, tAdmin);
+    check('reject', r.s === 200 && r.j.premiumRequest.status === 'rejected');
+    r = await call('POST', '/premium/apply', {}, tP);
+    check('can apply again after reject', r.s === 201);
+    for (const bad of [{ months: 2 }, { until: '2000-01-01' }, { until: '2099-02-31' }, {}]) {
+        r = await call('POST', path, bad, tAdmin);
+        check(`bad period ${JSON.stringify(bad)}`, r.s === 400);
+    }
+    r = await call('POST', path, { months: 3 }, tAdmin);
+    check('grant 3 months', r.s === 200 && r.j.isPremium && r.j.premiumRequest.status === 'approved' && new Date(r.j.premium.until) - Date.now() > 85 * 864e5);
+    r = await call('GET', '/auth/me', null, tP);
+    check('customer sees premium', r.j.isPremium === true);
+    r = await call('POST', '/premium/apply', {}, tP);
+    check('premium member cannot apply', r.s === 409);
+    await users.updateOne({ userCode: code }, { $set: { premium: { active: true, until: '2001-01-01T00:00:00.000Z' } } });
+    r = await call('GET', '/auth/me', null, tP);
+    check('premium expires by itself', r.j.isPremium === false);
+    r = await call('GET', '/admin/customers?premium=expired', null, tAdmin);
+    check('expired list', r.j.total === 1);
+    r = await call('POST', path, { lifetime: true }, tAdmin);
+    check('lifetime', r.j.isPremium && r.j.premium.until === null);
+    r = await call('DELETE', path, null, tAdmin);
+    check('remove', r.s === 200 && r.j.isPremium === false);
+    r = await call('GET', `/admin/customers/${code}`, null, tAdmin);
+    check('history kept', r.j.premiumHistory.map((h) => h.action).join() === 'removed,granted,granted,rejected');
+
     // ---- misc
     r = await call('GET', '/products', null, null, { Origin: 'https://evil.com' });
     check('evil origin not allowed', !r.h.get('access-control-allow-origin'));

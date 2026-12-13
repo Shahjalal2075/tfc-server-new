@@ -49,6 +49,7 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     const reviews = db.collection('reviews');
     const walletTx = db.collection('wallet_transactions');
     const errorLogs = db.collection('error_logs');
+    const premiumHistory = db.collection('premium_history');
     const settings = settingsOverride || createSettings({ db });
     const pricing = pricingOverride || createPricing({
         productApiUrl: config.productApiUrl,
@@ -413,7 +414,7 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     const routeContext = {
         config,
         auth,
-        collections: { users, orders, payments, reviews, walletTx, errorLogs },
+        collections: { users, orders, payments, reviews, walletTx, errorLogs, premiumHistory },
         pricing,
         settings,
         helpers: { requireBody, requireObjectId, limiter, verifyPassword, pickOrderId },
@@ -424,6 +425,7 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     require('./routes/pricing')(app, routeContext);
     require('./routes/adminSettings')(app, routeContext);
     require('./routes/direct')(app, routeContext);
+    require('./routes/premium')(app, routeContext);
     require('./routes/admin')(app, routeContext);
 
     // ------------------------------------------------------------ misc / errors

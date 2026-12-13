@@ -32,7 +32,7 @@ const matchesText = (values, q) => {
 module.exports = function adminRoutes(app, ctx) {
     const {
         auth: { requireAdmin, signToken },
-        collections: { users, orders, payments, reviews, walletTx, errorLogs },
+        collections: { users, orders, payments, reviews, walletTx, errorLogs, premiumHistory },
         helpers: { requireBody, requireObjectId, limiter, verifyPassword },
     } = ctx;
 
@@ -104,6 +104,7 @@ module.exports = function adminRoutes(app, ctx) {
                 directOrders: allOrders.filter((o) => o.orderType === 'direct').length,
                 weightAlerts: allOrders.filter((o) => o.weightMissing && !['Cancelled', 'Delivered'].includes(o.orderStatus)).length,
                 openErrors: pendingErrors.length,
+                premiumRequests: allUsers.filter((u) => u.premiumRequest?.status === 'pending').length,
             },
             ordersByStatus: byStatus,
             ordersByPayment: byPayment,
@@ -262,19 +263,29 @@ module.exports = function adminRoutes(app, ctx) {
         let list = allUsers.map((u) => ({ ...sanitizeUser(u), orderCount: counts[u.userCode] || 0, walletBalance: round2(Number(u.walletBalance) || 0) }));
         if (req.query.q) list = list.filter((u) => matchesText([u.name, u.email, u.phone, u.userCode], req.query.q));
         list.sort(newestFirst);
-        res.json(paginate(list, req.query));
+        const byFilter = {
+            premium: (u) => u.isPremium,
+            expired: (u) => u.premium?.active && !u.isPremium,
+            applications: (u) => u.premiumRequest?.status === 'pending',
+        };
+        const premiumCounts = Object.fromEntries(Object.entries(byFilter).map(([key, test]) => [key, list.filter(test).length]));
+        if (Object.hasOwn(byFilter, req.query.premium)) list = list.filter(byFilter[req.query.premium]);
+        if (req.query.premium === 'applications') list.sort((a, b) => b.premiumRequest.at.localeCompare(a.premiumRequest.at));
+        res.json({ ...paginate(list, req.query), premiumCounts });
     });
 
     app.get('/admin/customers/:userCode', requireAdmin, async (req, res) => {
         const user = await users.findOne({ userCode: String(req.params.userCode) });
         if (!user) return res.status(404).json({ message: 'Customer not found' });
-        const [customerOrders, transactions] = await Promise.all([
+        const [customerOrders, transactions, history] = await Promise.all([
             orders.find({ userCode: user.userCode }).toArray(),
             walletTx.find({ userCode: user.userCode }).toArray(),
+            premiumHistory.find({ userCode: user.userCode }).toArray(),
         ]);
         res.json({
             customer: { ...sanitizeUser(user), walletBalance: round2(Number(user.walletBalance) || 0) },
             orders: customerOrders.sort(newestFirst),
+            premiumHistory: history.reverse().map(({ _id, ...entry }) => entry),
             transactions: transactions.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map(({ _id, ...tx }) => tx),
         });
     });
