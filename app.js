@@ -50,6 +50,7 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     const walletTx = db.collection('wallet_transactions');
     const errorLogs = db.collection('error_logs');
     const premiumHistory = db.collection('premium_history');
+    const dropship = db.collection('dropship_applications');
     const settings = settingsOverride || createSettings({ db });
     const pricing = pricingOverride || createPricing({
         productApiUrl: config.productApiUrl,
@@ -260,6 +261,8 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
             throw err;
         }
 
+        if (priced.minimumError) return res.status(400).json({ code: 'MIN_NOT_MET', message: priced.minimumError });
+
         const order = {
             orderId: await pickOrderId(body.orderId),
             orderType: 'account',
@@ -414,7 +417,7 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     const routeContext = {
         config,
         auth,
-        collections: { users, orders, payments, reviews, walletTx, errorLogs, premiumHistory, address },
+        collections: { users, orders, payments, reviews, walletTx, errorLogs, premiumHistory, address, dropship },
         pricing,
         settings,
         helpers: { requireBody, requireObjectId, limiter, verifyPassword, pickOrderId },
@@ -427,6 +430,7 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     require('./routes/direct')(app, routeContext);
     require('./routes/premium')(app, routeContext);
     require('./routes/account')(app, routeContext);
+    require('./routes/dropship')(app, routeContext);
     require('./routes/admin')(app, routeContext);
 
     // ------------------------------------------------------------ misc / errors

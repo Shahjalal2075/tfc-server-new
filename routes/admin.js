@@ -1,4 +1,5 @@
 const { ObjectId } = require('mongodb');
+const { needsSplit, splitOrder, buildCharges } = require('../lib/charges');
 const { sanitizeUser } = require('../lib/auth');
 const { ORDER_STATUSES, timelineEntry } = require('../lib/orderStatus');
 const { round2 } = require('../lib/money');
@@ -32,7 +33,7 @@ const matchesText = (values, q) => {
 module.exports = function adminRoutes(app, ctx) {
     const {
         auth: { requireAdmin, signToken },
-        collections: { users, orders, payments, reviews, walletTx, errorLogs, premiumHistory },
+        collections: { users, orders, payments, reviews, walletTx, errorLogs, premiumHistory, dropship },
         helpers: { requireBody, requireObjectId, limiter, verifyPassword },
     } = ctx;
 
@@ -104,6 +105,7 @@ module.exports = function adminRoutes(app, ctx) {
                 directOrders: allOrders.filter((o) => o.orderType === 'direct').length,
                 weightAlerts: allOrders.filter((o) => o.weightMissing && !['Cancelled', 'Delivered'].includes(o.orderStatus)).length,
                 openErrors: pendingErrors.length,
+                dropshipNew: (await dropship.find({ status: 'new' }).toArray()).length,
                 premiumRequests: allUsers.filter((u) => u.premiumRequest?.status === 'pending').length,
             },
             ordersByStatus: byStatus,
@@ -170,7 +172,7 @@ module.exports = function adminRoutes(app, ctx) {
         if (!order) return res.status(404).json({ message: 'Order not found' });
         const [account, orderPayments, orderReviews] = await Promise.all([
             order.userCode ? users.findOne({ userCode: order.userCode }) : null,
-            payments.find({ orderId: order.orderId }).toArray(),
+            Promise.all([order.orderId, order.parentOrderId].filter(Boolean).map((orderId) => payments.find({ orderId }).toArray())).then((l) => l.flat()),
             reviews.find({ orderId: order.orderId }).toArray(),
         ]);
         const direct = order.orderType === 'direct';
@@ -187,6 +189,18 @@ module.exports = function adminRoutes(app, ctx) {
     async function applyStatus(orderId, status, note, by) {
         const order = await orders.findOne({ orderId: String(orderId) });
         if (!order) return null;
+        // Air and Sea travel separately: split when the order is approved.
+        if (status === 'Order Placed' && needsSplit(order)) {
+            if (order.paymentStatus === 'Pending') return { blocked: 'Approve or reject the payment first, then approve the order.' };
+            const parts = splitOrder(order);
+            for (const part of parts) {
+                part.orderStatus = status;
+                part.timeline = [...(order.timeline || []), timelineEntry(status, { note: `${note || 'Approved'} (split from ${order.orderId})`, by })];
+            }
+            await orders.updateOne({ orderId: order.orderId }, { $set: parts[0] });
+            await orders.insertOne(parts[1]);
+            return { ...(await orders.findOne({ orderId: parts[0].orderId })), splitInto: parts.map((p) => p.orderId) };
+        }
         const update = {
             $set: { orderStatus: status, ...(status === 'Delivered' ? { deliveredAt: new Date().toISOString() } : {}) },
             $push: { timeline: timelineEntry(status, { note, by }) },
@@ -202,7 +216,21 @@ module.exports = function adminRoutes(app, ctx) {
         if (!validStatus(req.body.status)) return res.status(400).json({ message: 'Invalid order status' });
         const order = await applyStatus(req.params.orderId, req.body.status, req.body.note, req.auth.email);
         if (!order) return res.status(404).json({ message: 'Order not found' });
+        if (order.blocked) return res.status(409).json({ message: order.blocked });
         res.json(order);
+    });
+
+    app.patch('/admin/orders/:orderId/charges', requireAdmin, async (req, res) => {
+        const order = await orders.findOne({ orderId: String(req.params.orderId) });
+        if (!order) return res.status(404).json({ message: 'Order not found' });
+        if (['Pending', 'Cancelled'].includes(order.orderStatus) || needsSplit(order)) return res.status(409).json({ message: 'Approve the order first.' });
+        const charges = buildCharges(req.body, req.auth.email);
+        if (!charges) return res.status(400).json({ message: 'Enter the weight, rate per kg and courier charge (0 is allowed).' });
+        await orders.updateOne({ orderId: order.orderId }, {
+            $set: { charges, weightMissing: false },
+            $push: { timeline: timelineEntry(order.orderStatus, { by: req.auth.email, type: 'payment', label: 'Charges confirmed', note: `${charges.weightKg} kg x ৳${charges.ratePerKg} + courier ৳${charges.courierCharge}` }) },
+        });
+        res.json(await orders.findOne({ orderId: order.orderId }));
     });
 
     // Shipment batches: move many orders to the same stage at once.
@@ -216,7 +244,7 @@ module.exports = function adminRoutes(app, ctx) {
         const missing = [];
         for (const orderId of orderIds) {
             const order = await applyStatus(orderId, status, note, req.auth.email);
-            (order ? updated : missing).push(String(orderId));
+            (order && !order.blocked ? updated : missing).push(String(orderId));
         }
         res.json({ updated, missing });
     });

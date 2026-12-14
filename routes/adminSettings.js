@@ -92,8 +92,8 @@ module.exports = function adminSettingsRoutes(app, ctx) {
                 products,
                 shipping: { ...(order.shipping || {}), mode, cost, totalWeight, billableWeight, pending: stillMissing },
                 'priceBreakdown': { ...order.priceBreakdown, deliveryCharge: cost.toFixed(2) },
-                totalPrice: total.toFixed(2),
-                toPay: total.toFixed(2),
+                // new orders: money is fixed at order time, charges are confirmed separately
+                ...(mode === 'later' ? {} : { totalPrice: total.toFixed(2), toPay: total.toFixed(2) }),
                 weightMissing: stillMissing,
             },
             $push: {

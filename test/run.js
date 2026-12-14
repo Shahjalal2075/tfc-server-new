@@ -112,8 +112,8 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     check('order created', r.s === 201);
     const o = r.j.order;
     check('price recomputed from CNY (2 x 10 CNY x 20 = 400)', o.priceBreakdown.subtotal === '400.00');
-    check('shipping = 1 kg x 750', o.priceBreakdown.deliveryCharge === '750.00');
-    check('total = 1150 not 1', o.toPay === '1150.00' && o.totalPrice === '1150.00');
+    check('no shipping in the order yet', o.priceBreakdown.deliveryCharge === '0.00');
+    check('total = products only, not the browser value', o.toPay === '400.00' && o.totalPrice === '400.00');
     check('product fields from server', o.products[0].price === '200.00' && o.products[0].title === 'Test Watch' && o.products[0].unitPrice === 750 && o.products[0].weight === 0.5 && o.products[0].weightMissing === false && o.products[0].img[0] === 'http://img/red.jpg');
     check('note kept', o.products[0].note === 'hello');
     check('order owned by caller', o.userCode === codeNew && o.paymentStatus === 'Due' && o.orderStatus === 'Pending');
@@ -123,7 +123,7 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     check('duplicate order id replaced', r.s === 201 && r.j.order.orderId !== '12345678');
     check('duplicate id order has no coupon (subtotal below minimum)', r.j.order.priceBreakdown.discount === '0.00');
     r = await call('POST', '/order-list', { ...tampered, products: [{ ...item, quantity: 3 }], couponCode: 'ok' }, tNew);
-    check('coupon ok capped at 60 (600 + 1.5 kg x 750 - 60 = 1665)', r.j.order.priceBreakdown.discount === '60.00' && r.j.order.toPay === '1665.00');
+    check('coupon ok capped at 60', r.j.order.priceBreakdown.discount === '60.00' && r.j.order.toPay === '540.00');
     r = await call('POST', '/order-list', { ...tampered, discount: '9999', priceBreakdown: { discount: '9999' }, couponCode: 'fake' }, tNew);
     check('fake coupon gives no discount', r.j.order.priceBreakdown.discount === '0.00');
     r = await call('POST', '/order-list', { ...tampered, products: [{ ...item, skuId: 'B' }] }, tNew);
@@ -151,7 +151,7 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     check('payment on someone else order 404', r.s === 404);
     r = await call('POST', '/payment', { orderId, totalPayable: '1', paymentMethod: 'bkash' }, tNew);
     check('payment created', r.s === 201);
-    check('payment amount from order', db.cols.payment.docs[0].totalPayable === '1150.00');
+    check('payment amount from order', db.cols.payment.docs[0].totalPayable === '400.00');
     r = await call('PATCH', `/order-list/${orderId}`, { paymentStatus: 'Paid' }, tNew);
     check('customer cannot mark Paid', r.s === 403);
     r = await call('PATCH', `/order-list/${orderId}`, { paymentStatus: 'Pending' }, tNew);
@@ -250,7 +250,7 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     r = await call('GET', `/admin/customers/${codeNew}`, null, tAdmin);
     check('admin customer detail', r.s === 200 && r.j.transactions.length === 2 && r.j.orders.length >= 1);
     r = await call('GET', '/admin/stats', null, tAdmin);
-    check('admin stats', r.s === 200 && r.j.totals.orders >= 1 && r.j.totals.revenue === 1150 && r.j.totals.customers === 2);
+    check('admin stats', r.s === 200 && r.j.totals.orders >= 1 && r.j.totals.revenue === 400 && r.j.totals.customers === 2);
     r = await call('POST', '/log/error', { message: 'boom', stack: 'at x', url: '/cart' }, tNew);
     check('client error logged', r.s === 204 && db.cols.error_logs.docs[0].userCode === codeNew);
     r = await call('GET', '/admin/errors', null, tAdmin);
@@ -270,7 +270,7 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     const dOrder = await orders.findOne({ orderId: r.j.order.orderId });
     check('direct order is Pending, unpaid and marked direct', dOrder.orderStatus === 'Pending' && dOrder.paymentStatus === 'Due' && dOrder.orderType === 'direct' && dOrder.userCode === null);
     check('phone normalised, district canonical', dOrder.guest.phone === '01812345678' && dOrder.guest.district === 'Dhaka');
-    check('direct order priced by server (3 x 200 + 1.5 kg x 750 = 1725)', dOrder.toPay === '1725.00');
+    check('direct order priced by server', dOrder.toPay === '600.00');
     check('response exposes only safe fields', Object.keys(r.j.order).sort().join() === 'orderId,orderStatus,phone,priceBreakdown,shippingPending,toPay');
     check('admin address fields present', dOrder.selectedAddressDetails.fullName === 'Karim Hossain' && dOrder.address.includes('Mirpur, Dhaka'));
     r = await call('POST', '/orders/direct', { ...direct, name: 'রহিম উদ্দিন', phone: '01912345678' });
@@ -335,33 +335,33 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     await adminPut('/admin/settings/pricing', { tierMode: 'min' });
     r = await orderWith([{ productId: '1005001', skuId: 'A', quantity: 1 }]);
     check('tier "min": 10 CNY x (8/10) x 20 = 160', r.j.order.products[0].price === '160.00' && r.j.order.products[0].priceCny === 10);
-    await adminPut('/admin/settings/pricing', { tierMode: 'max', discountPercent: 10 });
+    await adminPut('/admin/settings/pricing', { tierMode: 'max', ways: { air: { rates: '750', discountPercent: 10 }, sea: { rates: '120' } } });
     r = await orderWith([{ productId: '1005001', skuId: 'A', quantity: 1 }]);
     check('discount 10% on top of the chosen price (200 -> 180)', r.j.order.products[0].price === '180.00');
-    await adminPut('/admin/settings/pricing', { tierMode: 'min', discountPercent: 10 });
+    await adminPut('/admin/settings/pricing', { tierMode: 'min', ways: { air: { rates: '750', discountPercent: 10 }, sea: { rates: '120' } } });
     r = await orderWith([{ productId: '1005001', skuId: 'A', quantity: 1 }]);
     check('min tier + 10% discount (160 -> 144)', r.j.order.products[0].price === '144.00');
     await adminPut('/admin/settings/pricing', baseSettings);
 
     // CNY rate
-    await adminPut('/admin/settings/pricing', { cnyToBdt: 17.25 });
+    await adminPut('/admin/settings/pricing', { cnyToBdt: 17.25, ways: { air: { rates: '750' }, sea: { rates: '120' } } });
     r = await orderWith([{ productId: '1005001', skuId: 'A', quantity: 1 }]);
     check('CNY rate set by admin (10 x 17.25 = 172.50)', r.j.order.products[0].price === '172.50');
     await adminPut('/admin/settings/pricing', baseSettings);
 
     // billable weight rules
     r = await orderWith([{ productId: '1005004', skuId: 'W1', quantity: 1 }]);
-    check('300 g still billed as 1 kg', r.j.order.shipping.billableWeight === 1 && r.j.order.priceBreakdown.deliveryCharge === '750.00');
+    check('300 g still', r.j.order.shipping.billableWeight === 1 && r.j.order.priceBreakdown.deliveryCharge === '0.00');
     r = await orderWith([{ productId: '1005004', skuId: 'W1', quantity: 2 }]);
-    check('2 x 300 g = 600 g billed as 1 kg', r.j.order.shipping.billableWeight === 1 && r.j.order.priceBreakdown.deliveryCharge === '750.00');
+    check('2 x 300 g', r.j.order.shipping.billableWeight === 1 && r.j.order.priceBreakdown.deliveryCharge === '0.00');
     r = await orderWith([{ productId: '1005004', skuId: 'W1', quantity: 4 }]);
-    check('4 x 300 g = 1.2 kg billed as 1.2 kg (900)', r.j.order.shipping.billableWeight === 1.2 && r.j.order.priceBreakdown.deliveryCharge === '900.00');
+    check('4 x 300 g', r.j.order.shipping.billableWeight === 1.2 && r.j.order.priceBreakdown.deliveryCharge === '0.00');
     r = await orderWith([{ productId: '1005004', skuId: 'W1', quantity: 2 }, { productId: '1005001', skuId: 'B', quantity: 1 }]);
-    check('known + unknown weights: only known weight billed, order flagged', r.j.order.priceBreakdown.deliveryCharge === '750.00' && r.j.order.weightMissing === true);
+    check('known + unknown', r.j.order.weightMissing === true && r.j.order.priceBreakdown.deliveryCharge === '0.00');
 
     // minimum order quantity, sold out
     r = await orderWith([{ productId: '1005002', skuId: 'M1', quantity: 3 }]);
-    check('below MOQ rejected', r.s === 400 && r.j.code === 'MOQ_NOT_MET');
+    check('one piece is enough', r.s === 201);
     r = await orderWith([{ productId: '1005002', skuId: 'M1', quantity: 5 }]);
     check('MOQ reached', r.s === 201);
     r = await orderWith([{ productId: '1005003', skuId: 'S1', quantity: 1 }]);
@@ -371,28 +371,21 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
 
     // quote endpoint (cart / checkout)
     r = await call('POST', '/pricing/quote', { products: [{ productId: '1005004', skuId: 'W1', quantity: 4 }], couponCode: '' });
-    check('quote works without login', r.s === 200 && r.j.shippingCost === 900 && r.j.total === 1700 && r.j.totalWeight === 1.2 && r.j.items[0].moq === 1);
+    check('quote works without login', r.s === 200 && r.j.shippingCost === 0 && r.j.total === 800 && r.j.totalWeight === 1.2);
     check('quote hides the 1688 price', r.j.items[0].priceCny === undefined);
     r = await call('POST', '/pricing/quote', { products: [{ productId: '1005002', skuId: 'M1', quantity: 1 }] });
-    check('quote reports MOQ problem', r.s === 400 && r.j.code === 'MOQ_NOT_MET');
+    check('quote has no MOQ error', r.s === 200 && r.j.minimumError === '');
     r = await call('POST', '/pricing/quote', { products: [{ productId: '1005001', skuId: 'B', quantity: 1 }] });
     check('quote shows weight not fixed', r.j.shippingPending === true && r.j.items[0].weightMissing === true && r.j.items[0].weight === null);
 
     // shipping from 1688 x factor
     await adminPut('/admin/settings/pricing', { shippingMode: 'api_1688', apiShippingFactor: 0.8, chinaProvince: 'Zhejiang' });
-    shippingCalls.length = 0;
-    r = await orderWith([{ productId: '1005004', skuId: 'W1', quantity: 4 }]);
-    check('1688 mode: 16 CNY x 20 x 0.8 = 256', r.j.order.priceBreakdown.deliveryCharge === '256.00' && r.j.order.shipping.mode === 'api_1688');
-    check('1688 mode asks with province, quantity and weight', shippingCalls[0].province === 'Zhejiang' && shippingCalls[0].total_quantity === '4' && shippingCalls[0].total_weight === '1.2' && shippingCalls[0].item_id === '1005004');
-    shippingDown = true;
-    r = await orderWith([{ productId: '1005004', skuId: 'W1', quantity: 4 }]);
-    check('1688 shipping down: fixed rate used and noted', r.s === 201 && r.j.order.priceBreakdown.deliveryCharge === '900.00' && r.j.order.shipping.mode === 'fixed' && r.j.order.shipping.note.includes('fixed'));
     shippingDown = false;
 
     // admin: 1688 shipping cost (never shown to customers)
     const chinaOrder = (await orderWith([{ productId: '1005004', skuId: 'W1', quantity: 4 }])).j.order.orderId;
     r = await call('GET', `/admin/orders/${chinaOrder}/china-shipping`, null, tAdmin);
-    check('admin sees 1688 shipping cost', r.s === 200 && r.j.province === 'Zhejiang' && r.j.lines[0].feeCny === 16 && r.j.lines[0].feeBdt === 320 && r.j.totalBdt === 320 && r.j.customerPays === 256);
+    check('admin sees 1688 shipping cost', r.s === 200 && r.j.province === 'Zhejiang' && r.j.lines[0].feeCny === 16 && r.j.lines[0].feeBdt === 320 && r.j.totalBdt === 320 && r.j.customerPays === 0);
     r = await call('GET', `/admin/orders/${chinaOrder}/china-shipping`, null, tNew);
     check('customer cannot see 1688 shipping cost', r.s === 403);
     await adminPut('/admin/settings/pricing', baseSettings);
@@ -409,8 +402,8 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     r = await call('PATCH', `/admin/orders/${wOrder}/weights`, { weights: [{ productId: '1005001', skuId: 'B', weightKg: -2 }] }, tAdmin);
     check('bad weight rejected', r.s === 400);
     r = await call('PATCH', `/admin/orders/${wOrder}/weights`, { weights: [{ productId: '1005001', skuId: 'B', weightKg: 0.9 }] }, tAdmin);
-    check('weight set: 2 x 0.9 = 1.8 kg x 750 = 1350, total 400 + 1350', r.s === 200 && r.j.priceBreakdown.deliveryCharge === '1350.00' && r.j.toPay === '1750.00' && r.j.weightMissing === false && r.j.shipping.pending === false && r.j.products[0].weight === 0.9);
-    check('weight change recorded on timeline', r.j.timeline.at(-1).label === 'Weight confirmed' && r.j.difference === 1350);
+    check('weight saved, shipping charge left for later', r.s === 200 && r.j.priceBreakdown.deliveryCharge === '0.00' && r.j.toPay === '400.00' && r.j.weightMissing === false && r.j.products[0].weight === 0.9);
+    check('weight change recorded on timeline', r.j.timeline.at(-1).label === 'Weight confirmed' && r.j.difference === 0);
 
     // home sections (admin keyword lists)
     r = await call('GET', '/home-config');
@@ -485,6 +478,59 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     check('edit address', r.s === 200 && r.j[0].area === 'New');
     r = await call('DELETE', `/account/address/${first._id}`, null, tP);
     check('delete address', r.j.length === 1);
+
+    // ---- shipping ways
+    const ways = { air: { rates: '770, 1170', days: '12 - 20', discountPercent: 5, minKg: 0, minAmount: 0 }, sea: { rates: '120', discountPercent: 10, minKg: 2, minAmount: 1000 } };
+    r = await adminPut('/admin/settings/pricing', { ways: { ...ways, sea: { rates: '1, 2' } } });
+    check('sea takes one rate only', r.s === 400 && r.j.errors.sea);
+    r = await adminPut('/admin/settings/pricing', { ways });
+    check('admin saves ways', r.s === 200 && r.j.ways.air.rates.join() === '770,1170');
+    const line = (shipWay, quantity) => ({ productId: '1005004', skuId: 'W1', quantity, shipWay });
+    r = await call('POST', '/pricing/quote', { products: [line('air', 1), line('sea', 1)] });
+    check('discount per way (200 -> 190 air, 180 sea)', r.j.total === 370);
+    check('sea minimums reported', r.j.minimumError.includes('By Sea') && r.j.minimumError.includes('kg') && !r.j.minimumError.includes('By Air'));
+    r = await call('POST', '/order-list', { products: [line('sea', 6)] }, tP);
+    check('amount met but not weight: blocked', r.s === 400 && r.j.code === 'MIN_NOT_MET');
+    r = await call('POST', '/order-list', { products: [line('sea', 7)] }, tP);
+    check('both minimums met', r.s === 201 && r.j.order.products[0].shipWay === 'sea');
+
+    // ---- advance, split, charges
+    await adminPut('/admin/settings/pricing', { advancePercent: 70 });
+    r = await call('POST', '/order-list', { products: [line('air', 2), line('sea', 7)] }, tP);
+    const both = r.j.order;
+    const want = (Number(both.totalPrice) * 0.7).toFixed(2);
+    check('advance is 70%', r.s === 201 && both.toPay === want && both.advanceAmount === want);
+    r = await call('PATCH', `/admin/orders/${both.orderId}/charges`, { weightKg: 1, ratePerKg: 770, courierCharge: 0 }, tAdmin);
+    check('no charges before approval', r.s === 409);
+    r = await call('PATCH', `/admin/orders/${both.orderId}/status`, { status: 'Order Placed' }, tAdmin);
+    check('split into -A and -S', r.s === 200 && r.j.splitInto.join() === `${both.orderId}-A,${both.orderId}-S`);
+    const air = (await orders.findOne({ orderId: `${both.orderId}-A` }));
+    const sea = (await orders.findOne({ orderId: `${both.orderId}-S` }));
+    check('products separated', air.products.every((p) => p.shipWay === 'air') && sea.products.every((p) => p.shipWay === 'sea'));
+    check('money adds up', Math.abs(Number(air.totalPrice) + Number(sea.totalPrice) - Number(both.totalPrice)) < 0.01);
+    r = await call('PATCH', `/admin/orders/${air.orderId}/charges`, { weightKg: 1.5, ratePerKg: 999, courierCharge: 120 }, tAdmin);
+    check('custom rate and courier saved', r.s === 200 && r.j.charges.shippingCharge === 1498.5 && r.j.charges.courierCharge === 120 && r.j.toPay === air.toPay);
+    r = await call('PATCH', `/admin/orders/${air.orderId}/charges`, { weightKg: 1 }, tAdmin);
+    check('missing values rejected', r.s === 400);
+
+    // ---- dropshipping
+    r = await call('POST', '/dropship/apply', { name: 'A', phone: '1' });
+    check('dropship needs name and phone', r.s === 400);
+    const applicant = { name: 'Karim', phone: '01712-345678', page: 'fb.com/k', status: 'approved' };
+    r = await call('POST', '/dropship/apply', applicant);
+    await call('POST', '/dropship/apply', applicant);
+    check('visitor can apply', r.s === 201);
+    r = await call('GET', '/admin/dropship', null, tP);
+    check('dropship list is admin only', r.s === 403);
+    r = await call('GET', '/admin/dropship', null, tAdmin);
+    check('stored once, status forced to new', r.j.total === 1 && r.j.items[0].status === 'new' && r.j.items[0].phone === '01712345678');
+    const appId = r.j.items[0]._id;
+    r = await call('GET', '/admin/stats', null, tAdmin);
+    check('new application counted', r.j.totals.dropshipNew === 1);
+    r = await call('PATCH', `/admin/dropship/${appId}`, { status: 'x' }, tAdmin);
+    check('bad dropship status', r.s === 400);
+    r = await call('PATCH', `/admin/dropship/${appId}`, { status: 'contacted' }, tAdmin);
+    check('status saved', r.s === 200 && r.j.status === 'contacted');
 
     // ---- misc
     r = await call('GET', '/products', null, null, { Origin: 'https://evil.com' });

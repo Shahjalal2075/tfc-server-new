@@ -12,10 +12,13 @@ module.exports = function pricingRoutes(app, ctx) {
         res.json({
             cnyToBdt: p.cnyToBdt,
             tierMode: p.tierMode,
-            discountPercent: p.discountPercent,
+            discountPercent: p.ways.air.discountPercent, // listings show the By Air price
             shippingMode: p.shippingMode,
             ratePerKg: p.ratePerKg,
             minBillableKg: p.minBillableKg,
+            ways: p.ways,
+            advancePercent: p.advancePercent,
+            weightNote: p.weightNote,
         });
     });
 
@@ -27,7 +30,6 @@ module.exports = function pricingRoutes(app, ctx) {
 
     // Prices, weight and shipping for a cart / checkout. Nothing is stored.
     app.post('/pricing/quote', quoteLimiter, async (req, res) => {
-        console.log('hit');
         if (!requireBody(req, res)) return;
         try {
             const priced = await pricing.priceOrder(req.body.products, req.body.couponCode);
@@ -42,6 +44,7 @@ module.exports = function pricingRoutes(app, ctx) {
                 billableWeight: priced.billableWeight,
                 shippingPending: priced.shippingPending,
                 shippingNote: priced.shippingNote,
+                minimumError: priced.minimumError,
             });
         } catch (err) {
             if (err instanceof PricingError) return res.status(err.status).json({ code: err.code, message: err.message });

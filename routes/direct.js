@@ -60,6 +60,7 @@ module.exports = function directOrderRoutes(app, ctx) {
         }
 
         const fullAddress = `${address}, ${district}`;
+        if (priced.minimumError) return res.status(400).json({ code: 'MIN_NOT_MET', message: priced.minimumError });
         const order = {
             orderId: await pickOrderId(),
             orderType: 'direct',
@@ -69,6 +70,9 @@ module.exports = function directOrderRoutes(app, ctx) {
             pickupType: 'Courier',
             address: fullAddress,
             ...buildOrderParts(priced, body.products),
+            advancePercent: 0,
+            advanceAmount: "0.00",
+            toPay: priced.total.toFixed(2),
             orderTimeAndDate: new Date().toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' }),
             paymentStatus: 'Due',
             orderStatus: 'Pending', // an admin has to approve it
