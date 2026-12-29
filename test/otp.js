@@ -115,6 +115,22 @@ const check = (name, cond) => { if (cond) passed += 1; else failures.push(name);
     r = await call('/auth/forgot/start', { phone: '01412345678' });
     check('two accounts on one number: contact support', r.s === 409 && r.j.code === 'MULTIPLE_ACCOUNTS');
 
+    // ---- login with a mobile number
+    r = await call('/auth/login', { identifier: '+8801712345678', password: 'newpass1' });
+    check('login with mobile number', r.s === 200 && r.j.user.email === form.email && r.j.token);
+    r = await call('/auth/login', { identifier: '01712-345678', password: 'newpass1' });
+    check('number written with a dash', r.s === 200);
+    r = await call('/auth/login', { identifier: '01712345678', password: 'wrong-pass' });
+    check('wrong password with a number', r.s === 401);
+    r = await call('/auth/login', { identifier: '01312345678', password: 'newpass1' });
+    check('unknown number', r.s === 404);
+    r = await call('/auth/login', { identifier: form.email, password: 'newpass1' });
+    check('email login still works', r.s === 200);
+    r = await call('/auth/login', { email: form.email, password: 'newpass1' });
+    check('old "email" field still works', r.s === 200);
+    r = await call('/auth/login', { identifier: '01412345678', password: 'x' });
+    check('same number on two old accounts: password picks the account', r.s === 200 && r.j.user.email === 't1@x.com');
+
     // ---- BulkSMSBD request
     const calls = [];
     const fake = (code) => async (url, init) => { calls.push({ url, body: Object.fromEntries(init.body) }); return { status: 200, json: async () => ({ response_code: code }) }; };

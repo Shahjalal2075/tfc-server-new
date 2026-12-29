@@ -6,6 +6,7 @@ const rateLimit = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { ObjectId } = require('mongodb');
+const { normalizePhone } = require('./lib/otp');
 const { createAuth, sanitizeUser } = require('./lib/auth');
 const { createPricing, PricingError } = require('./lib/pricing');
 const { createSettings } = require('./lib/settings');
@@ -136,15 +137,34 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     // ---------------------------------------------------------------------- auth
     app.post('/auth/login', loginLimiter, async (req, res) => {
         if (!requireBody(req, res)) return;
-        const { email, password } = req.body;
-        if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
-            return res.status(400).json({ code: 'MISSING_FIELDS', message: 'Email and password are required' });
+        const { password } = req.body;
+        // "identifier" is an email or a mobile number. "email" still works for older clients.
+        const identifier = String(req.body.identifier ?? req.body.email ?? '').trim();
+        if (!identifier || typeof password !== 'string' || !password) {
+            return res.status(400).json({ code: 'MISSING_FIELDS', message: 'Email or mobile number and password are required' });
         }
 
-        const user = await users.findOne({ email: email.trim() });
-        if (!user) return res.status(404).json({ code: 'USER_NOT_FOUND', message: 'No account found with this email.' });
+        let candidates = [];
+        if (identifier.includes('@')) {
+            const found = await users.findOne({ email: identifier });
+            candidates = found ? [found] : [];
+        } else {
+            const phone = normalizePhone(identifier);
+            candidates = phone ? await users.find({ phone }).toArray() : [];
+        }
+        if (!candidates.length) {
+            return res.status(404).json({ code: 'USER_NOT_FOUND', message: 'No account found with this email or mobile number.' });
+        }
 
-        if (!(await verifyPassword(user, password))) {
+        // one number can belong to more than one old account: log in to the one whose password matches
+        let user = null;
+        for (const candidate of candidates) {
+            if (await verifyPassword(candidate, password)) {
+                user = candidate;
+                break;
+            }
+        }
+        if (!user) {
             return res.status(401).json({ code: 'INVALID_PASSWORD', message: 'Password does not match.' });
         }
 
