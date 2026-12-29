@@ -35,7 +35,7 @@ const limiter = (windowMs, limit, message) =>
 const withoutId = ({ _id, ...rest }) => rest; // eslint-disable-line no-unused-vars
 const sha256 = (value) => crypto.createHash('sha256').update(String(value)).digest();
 
-function createApp({ db, config, pricing: pricingOverride, settings: settingsOverride }) {
+function createApp({ db, config, pricing: pricingOverride, settings: settingsOverride, sms }) {
     const app = express();
     const auth = createAuth({ jwtSecret: config.jwtSecret, jwtExpiresIn: config.jwtExpiresIn });
     const { signToken, optionalAuth, requireAuth, requireAdmin, isAdmin, canAccessUserCode } = auth;
@@ -159,6 +159,9 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
 
     // --------------------------------------------------------------------- users
     app.post('/user-list', registerLimiter, async (req, res) => {
+        if (!config.allowDirectSignup) {
+            return res.status(410).json({ message: 'Sign up now needs a mobile verification code.' })
+        };
         if (!requireBody(req, res)) return;
         const { name, phone, email, password } = req.body;
         const valid =
@@ -416,11 +419,13 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     // ---------------------------------------------------- feature route modules
     const routeContext = {
         config,
+        db,
+        sms,
         auth,
         collections: { users, orders, payments, reviews, walletTx, errorLogs, premiumHistory, address, dropship },
         pricing,
         settings,
-        helpers: { requireBody, requireObjectId, limiter, verifyPassword, pickOrderId },
+        helpers: { requireBody, requireObjectId, limiter, verifyPassword, pickOrderId, generateUserCode },
     };
     require('./routes/wallet')(app, routeContext);
     require('./routes/reviews')(app, routeContext);
@@ -431,7 +436,7 @@ function createApp({ db, config, pricing: pricingOverride, settings: settingsOve
     require('./routes/premium')(app, routeContext);
     require('./routes/account')(app, routeContext);
     require('./routes/dropship')(app, routeContext);
-    require('./routes/admin')(app, routeContext);
+    require('./routes/otp')(app, routeContext);
 
     // ------------------------------------------------------------ misc / errors
     app.get('/', (_req, res) => res.send('TFC Server Running.'));

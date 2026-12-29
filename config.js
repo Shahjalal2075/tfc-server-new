@@ -33,6 +33,14 @@ function loadConfig(env = process.env) {
         // Lets this server skip the product-server rate limit when checking prices.
         internalApiKey: env.INTERNAL_API_KEY || '',
         // The old admin panel had no login. Only set this to "true" while it is still deployed.
+        // SMS (BulkSMSBD) and one-time codes
+        bulksmsApiKey: env.BULKSMSBD_API_KEY || '',
+        bulksmsSenderId: env.BULKSMSBD_SENDER_ID || '',
+        otpResendSeconds: Number(env.OTP_RESEND_SECONDS) || 60,
+        otpExpiresMinutes: Number(env.OTP_EXPIRES_MINUTES) || 5,
+        otpIpPerHour: Number(env.OTP_IP_PER_HOUR) || 10, // SMS requests one connection may make per hour
+        // The old sign-up (no phone check). Keep it "false" on the live site; "true" only for local tests.
+        allowDirectSignup: (env.ALLOW_DIRECT_SIGNUP || 'false') === 'true',
         legacyPublicUserList: (env.LEGACY_PUBLIC_USER_LIST || 'false') === 'true',
     };
 }

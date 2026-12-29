@@ -8,6 +8,7 @@ const db = createFakeDb();
 const config = {
     jwtSecret: 'x'.repeat(40), jwtExpiresIn: '1h', allowedOrigins: ['https://takefromchina.com'],
     imgbbApiKey: '', directOrdersPerHour: 1000, productApiUrl: 'http://product.test', internalApiKey: '', legacyPublicUserList: false,
+    allowDirectSignup: true,
 };
 
 // Fake product-server: normalised 1688 products (prices in CNY, weight in kg).
